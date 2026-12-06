@@ -7,10 +7,10 @@ marketing_bp = Blueprint('marketing', __name__)
 ads_service = MetaAdsService()
 
 def is_admin():
-    """Verifica se o usuário logado é admin."""
+    """Verifica se o usuário logado é admin ativo."""
     user_id = get_jwt_identity()
     user = User.query.get(user_id)
-    return user and user.profile == 'admin'
+    return bool(user and user.profile == 'admin' and user.status == 'ativo')
 
 # --- NOVA ROTA: DADOS GERAIS (SALDO + PIXEL) ---
 @marketing_bp.route('/overview', methods=['GET'])

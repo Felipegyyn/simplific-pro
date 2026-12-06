@@ -20,8 +20,8 @@ from src.models.extended import ScheduleEvent
 
 class KlaviService:
     def __init__(self):
-        self.access_key = os.getenv('KLAVI_ACCESS_KEY', '9578b5fe-7a15-4e07-922b-cf583a8fb0be').strip()
-        self.secret_key = os.getenv('KLAVI_SECRET_KEY', 'a32d6ac8-efbe-4535-8a64-aec97cc1dc4c').strip()
+        self.access_key = os.getenv('KLAVI_ACCESS_KEY', '').strip()
+        self.secret_key = os.getenv('KLAVI_SECRET_KEY', '').strip()
         self.base_url = os.getenv('KLAVI_BASE_URL', 'https://api-testing.klavi.ai').rstrip('/')
         self.frontend_url = os.getenv('FRONTEND_URL', 'https://www.simplificpro.com').rstrip('/')
         self._access_token = None
@@ -39,6 +39,9 @@ class KlaviService:
         Retorna o accessToken ativo ou gera um novo via POST /data/v1/auth.
         Token é armazenado em cache até 60s antes do vencimento (1800s).
         """
+        if not self.access_key or not self.secret_key:
+            raise RuntimeError("KLAVI_ACCESS_KEY e KLAVI_SECRET_KEY precisam estar configuradas no ambiente.")
+
         now = datetime.utcnow()
         if self._access_token and self._token_expires_at and now < self._token_expires_at:
             return self._access_token
@@ -177,7 +180,7 @@ class KlaviService:
         try:
             response = self.session.post(url, json=payload, headers=headers, timeout=20)
             response.raise_for_status()
-            print(f"[RECEBIDO] [KLAVI] Solicitação de dados enviada com sucesso para inst={institution_id}, taxId={clean_cpf}")
+            print(f"[RECEBIDO] [KLAVI] Solicitação de dados enviada com sucesso para inst={institution_id}")
             return response.json()
         except Exception as e:
             print(f"[ERRO] [KLAVI] Erro ao solicitar institution-data: {e}")
@@ -201,7 +204,7 @@ class KlaviService:
                 return res.json()
             print(f"[AVISO] [KLAVI] Busca de consentimentos retornou {res.status_code}: {res.text[:150]}")
         except Exception as e:
-            print(f"[ERRO] [KLAVI] Erro ao buscar consentimentos para CPF {clean_cpf}: {e}")
+            print(f"[ERRO] [KLAVI] Erro ao buscar consentimentos: {e}")
         return []
 
     def fetch_and_process_product(self, user_id, tax_id, product, institution_code=None):
@@ -222,7 +225,7 @@ class KlaviService:
                     inst_codes.append(str(code))
 
         if not inst_codes:
-            print(f"[AVISO] [KLAVI] Nenhuma instituição com consentimento encontrada para CPF {clean_cpf}")
+            print("[AVISO] [KLAVI] Nenhuma instituição com consentimento encontrada para o usuário")
             return False
 
         success = False

@@ -35,13 +35,9 @@ def process_subscription_route():
         return jsonify({"error": "Dados incompletos."}), 400
 
     whatsapp_normalized = normalize_phone_number(phone)
-    
-    # 2. Usuário (Preservação)
+
+    # 2. Localiza usuário sem sobrescrever dados antes da confirmação do pagamento
     user = User.query.filter_by(email=email).first()
-    if user:
-        if name: user.name = name
-        if whatsapp_normalized: user.whatsapp = whatsapp_normalized
-        db.session.commit()
 
     # 3. Asaas (Cliente)
     customer_id = get_or_create_customer(name, email, cpf, phone, postal_code, address_number)
@@ -63,8 +59,13 @@ def process_subscription_route():
     result_asaas = None
     days_access = 32
     
-    # PEGA O NÚMERO DE PARCELAS DO FRONTEND (Padrão 1 se não vier)
-    installments_choice = data.get('installments', 1)
+    # PEGA E VALIDA O NÚMERO DE PARCELAS DO FRONTEND (1 a 12)
+    try:
+        installments_choice = int(data.get('installments', 1))
+    except (ValueError, TypeError):
+        return jsonify({"error": "Número de parcelas inválido."}), 400
+    if installments_choice < 1 or installments_choice > 12:
+        return jsonify({"error": "O parcelamento deve ser entre 1x e 12x."}), 400
 
     if plan_type == 'yearly':
         # ANUAL: R$ 199.90 (Parcelado conforme escolha do cliente)
@@ -109,6 +110,17 @@ def process_subscription_route():
 
         if not user:
             return jsonify({"error": "Usuário não localizado no sistema."}), 500
+
+        # Só atualiza nome/whatsapp de usuário existente após pagamento aprovado e sem colisão
+        if name and not user.name:
+            user.name = name
+        if whatsapp_normalized and not user.whatsapp:
+            conflict = User.query.filter(
+                User.id != user.id,
+                (User.whatsapp == whatsapp_normalized) | (User.secondary_whatsapp == whatsapp_normalized)
+            ).first()
+            if not conflict:
+                user.whatsapp = whatsapp_normalized
 
         user.status = 'ativo'
         user.profile = 'usuario'
@@ -196,7 +208,8 @@ def cancel_subscription_route():
         # Chama a API do Asaas para remover a assinatura
         response = requests.delete(
             f"{asaas_url}/subscriptions/{user.subscription_id}",
-            headers=headers
+            headers=headers,
+            timeout=15
         )
         
         if response.status_code == 200 or response.status_code == 204:

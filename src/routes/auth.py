@@ -3,7 +3,7 @@
 from flask import Blueprint, request, jsonify, current_app
 from src.models.user import User, PasswordResetToken
 from src.models.db import db
-from src.services.user_service import generate_password_reset_token
+from src.services.user_service import generate_password_reset_token, normalize_phone_number
 from src.services.notification_service import send_password_reset_email, send_verification_email, _send_welcome_whatsapp
 from itsdangerous import URLSafeTimedSerializer
 from datetime import datetime, timedelta
@@ -49,11 +49,13 @@ def forgot_password():
 
 @auth_bp.route('/reset-password', methods=['POST'])
 def reset_password():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     token = data.get('token')
     new_password = data.get('new_password')
     if not token or not new_password:
         return jsonify({'error': 'Token e nova senha são obrigatórios.'}), 400
+    if len(str(new_password)) < 6:
+        return jsonify({'error': 'A nova senha deve ter pelo menos 6 caracteres.'}), 400
 
     reset_token = PasswordResetToken.query.filter_by(token=token).first()
     if not reset_token or reset_token.is_expired():
@@ -75,12 +77,13 @@ def reset_password():
 def register_lead():
     """
     Recebe leads vindos do Diagnóstico ou Landing Pages externas.
-    Cria o usuário com status 'lead' se ele não existir.
+    Cria o usuário com status 'prospect' se ele não existir.
+    NUNCA sobrescreve dados de contas ativas/existentes sem autenticação.
     """
-    data = request.get_json()
-    email = data.get('email')
-    name = data.get('name')
-    whatsapp = data.get('whatsapp')
+    data = request.get_json(silent=True) or {}
+    email = (data.get('email') or '').strip().lower()
+    name = (data.get('name') or '').strip()
+    whatsapp = normalize_phone_number(data.get('whatsapp')) if data.get('whatsapp') else None
 
     if not email:
         return jsonify({'error': 'Email é obrigatório'}), 400
@@ -89,11 +92,15 @@ def register_lead():
     user = User.query.filter_by(email=email).first()
 
     if user:
-        # Se já existe, atualizamos o WhatsApp se for novo e diferente
-        if whatsapp and whatsapp != user.whatsapp:
-            user.whatsapp = whatsapp
-            db.session.commit()
-        return jsonify({'message': 'Lead já existente. Dados atualizados.'}), 200
+        # Só atualiza WhatsApp se ainda for um lead/prospecto e o número não estiver em uso por outra conta
+        if user.status == 'prospect' and user.profile == 'lead' and whatsapp and whatsapp != user.whatsapp:
+            conflict = User.query.filter(
+                (User.whatsapp == whatsapp) | (User.secondary_whatsapp == whatsapp)
+            ).first()
+            if not conflict:
+                user.whatsapp = whatsapp
+                db.session.commit()
+        return jsonify({'message': 'Lead registrado com sucesso.'}), 200
 
     # 2. Se não existe, cria um novo "Lead"
     try:
@@ -127,24 +134,29 @@ def register_lead():
 
 @auth_bp.route('/register', methods=['POST'])
 def register_user():
-    data = request.get_json()
-    name = data.get('name')
-    email = data.get('email')
+    data = request.get_json(silent=True) or {}
+    name = (data.get('name') or '').strip()
+    email = (data.get('email') or '').strip().lower()
     whatsapp = data.get('whatsapp')
     password = data.get('password')
 
     if not name or not email or not whatsapp or not password:
         return jsonify({'error': 'Todos os campos são obrigatórios.'}), 400
 
-    # Limpar e formatar o whatsapp
-    whatsapp_clean = re.sub(r'\D', '', whatsapp)
-    if not whatsapp_clean.startswith('55'):
-        whatsapp_clean = '55' + whatsapp_clean
+    if len(str(password)) < 6:
+        return jsonify({'error': 'A senha deve ter pelo menos 6 caracteres.'}), 400
+
+    # Normaliza para o padrão E.164 (+55...) compatível com o webhook WhatsApp
+    whatsapp_clean = normalize_phone_number(whatsapp)
+    if not whatsapp_clean:
+        return jsonify({'error': 'Número de WhatsApp inválido.'}), 400
 
     if User.query.filter_by(email=email).first():
         return jsonify({'error': 'Este e-mail já está em uso.'}), 400
 
-    if User.query.filter_by(whatsapp=whatsapp_clean).first():
+    if User.query.filter(
+        (User.whatsapp == whatsapp_clean) | (User.secondary_whatsapp == whatsapp_clean)
+    ).first():
         return jsonify({'error': 'Este WhatsApp já está em uso.'}), 400
 
     try:

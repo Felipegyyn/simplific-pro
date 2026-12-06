@@ -113,7 +113,8 @@ const Checkout = () => {
     };
 
     try {
-      const response = await fetch('https://simplificpro-backend.onrender.com/api/payment/process_subscription', {
+      const apiBase = (import.meta.env.VITE_API_URL || 'https://simplificpro-backend.onrender.com').replace(/\/$/, '');
+      const response = await fetch(`${apiBase}/api/payment/process_subscription`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)

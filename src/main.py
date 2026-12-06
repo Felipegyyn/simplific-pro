@@ -21,6 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from flask import Flask, send_from_directory, jsonify, request, Response
 from flask_cors import CORS
+from werkzeug.middleware.proxy_fix import ProxyFix
+import re
 from src.models.gamification import Achievement, UserAchievement
 from flask_migrate import Migrate
 from src.routes.user_routes import user_api_bp
@@ -60,6 +62,9 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from src.scheduler import check_and_send_reminders, enviar_resumos_semanais, verificar_lancamentos_pendentes, recover_lost_leads
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(__file__), 'static'))
+# Garante que request.url / request.remote_addr reflitam HTTPS real atrás do proxy (Render)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+app.config['MAX_CONTENT_LENGTH'] = 15 * 1024 * 1024  # Limite global de 15 MB por upload
 
 # --- CONFIGURAÇÃO DE SEGURANÇA CORS (CORRIGIDA) ---
 # 1. Lista de domínios permitidos (Whitelist)
@@ -91,22 +96,6 @@ def finalize_cors_headers(response):
     
     return response
 
-# ▼▼▼▼▼▼ ADICIONE ESTE BLOCO DE DEBUG AQUI ▼▼▼▼▼▼
-@app.before_request
-def debug_request_info():
-    # Isso vai mostrar no log do Render quem está chamando e qual método (OPTIONS, POST, etc)
-    print(f"\n>>> [DEBUG REQUEST] Recebendo: {request.method} {request.path}")
-    print(f"    Origin recebida: {request.headers.get('Origin')}")
-    print(f"    Headers essenciais: {request.headers.get('Access-Control-Request-Method')}")
-
-@app.after_request
-def debug_response_info(response):
-    # Isso vai mostrar o que seu servidor respondeu e quais headers de permissão enviou
-    print(f"<<< [DEBUG RESPONSE] Status: {response.status}")
-    print(f"    CORS Origin enviado: {response.headers.get('Access-Control-Allow-Origin')}")
-    print(f"    CORS Headers enviado: {response.headers.get('Access-Control-Allow-Headers')}")
-    return response
-# ▲▲▲▲▲▲ FIM DO BLOCO DE DEBUG ▲▲▲▲▲▲
 
 # --- CONFIGURAÇÃO DE CHAVES (Permite Logout Geral via Render) ---
 # O sistema vai tentar ler 'JWT_SECRET_KEY' das variáveis de ambiente (Render).
@@ -136,7 +125,6 @@ jwt = JWTManager(app)
 # Register blueprints
 app.register_blueprint(user_bp, url_prefix='/api')
 app.register_blueprint(user_api_bp, url_prefix='/api/users')
-print("--- DEBUG: O blueprint 'user_api_bp' foi registrado no prefixo /api/users. ---") # Linha de debug atualizada
 app.register_blueprint(financial_bp, url_prefix='/api')
 app.register_blueprint(transactions_bp, url_prefix='/api/transactions')
 app.register_blueprint(goals_bp, url_prefix='/api')
@@ -166,25 +154,27 @@ app.register_blueprint(business_bp, url_prefix='/api')
 
 @app.cli.command("create-admin")
 def create_admin_user():
-    """Create default admin user if it doesn't exist"""
-    admin_email = 'felipegyyn@gmail.com'
-    admin_password = '@302980Fv'
+    """Create default admin user from environment variables if it doesn't exist"""
+    admin_email = os.getenv('ADMIN_EMAIL')
+    admin_password = os.getenv('ADMIN_PASSWORD')
+
+    if not admin_email or not admin_password:
+        print("AVISO: Defina ADMIN_EMAIL e ADMIN_PASSWORD no ambiente para criar o usuário admin.")
+        return
 
     admin = User.query.filter_by(email=admin_email).first()
     if not admin:
-        # --- ESTA É A PARTE CORRIGIDA ---
-        # Criamos o admin com todos os campos necessários, usando 'profile'
         hashed_password = bcrypt.generate_password_hash(admin_password).decode('utf-8')
         admin = User(
             name='Admin',
             email=admin_email,
-            whatsapp='00000000000',
+            whatsapp=os.getenv('ADMIN_WHATSAPP', '00000000000'),
             password_hash=hashed_password,
             profile='admin',
-            status='active',
+            status='ativo',
+            is_verified=True,
             first_login=False
         )
-        # ---------------------------------
         
         db.session.add(admin)
         db.session.commit()
@@ -197,7 +187,8 @@ def create_admin_user():
 def create_default_categories():
     """Create default categories for admin user"""
     try:
-        admin = User.query.filter_by(email='felipegyyn@gmail.com').first()
+        admin_email = os.getenv('ADMIN_EMAIL')
+        admin = User.query.filter_by(email=admin_email).first() if admin_email else User.query.filter_by(profile='admin').first()
         if admin:
             default_categories = [
                 ('Salário', 'entrada'),
@@ -262,57 +253,33 @@ def test_identity():
 
 @app.after_request
 def after_request(response):
-    # Garante que as requisições OPTIONS sempre retornem OK
-    if request.method == 'OPTIONS':
+    # Garante que preflights OPTIONS de origens autorizadas retornem OK
+    if request.method == 'OPTIONS' and request.headers.get('Origin') in ALLOWED_ORIGINS:
         response.status_code = 200
     return response
 
-# --- SUBSTITUA COMPLETAMENTE A ROTA ANTIGA 'serve_audio' POR ESTA ---
+_TTS_FILENAME_RE = re.compile(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.mp3$')
+
 @app.route('/audio/<filename>')
 def serve_audio(filename):
     """
-    Esta rota busca os bytes de áudio do cache Redis e os serve diretamente.
+    Busca os bytes de áudio TTS do cache Redis sob o namespace seguro 'tts:' e os serve.
     """
+    if not _TTS_FILENAME_RE.match(filename or ''):
+        return "Nome de arquivo inválido.", 400
+
     if not redis_client:
         return "Serviço de cache indisponível", 500
 
-    # Busca os dados do áudio no Redis usando o nome do arquivo como chave
-    audio_bytes = redis_client.get(filename)
+    try:
+        audio_bytes = redis_client.get(f"tts:{filename}")
+    except Exception as e:
+        print(f"ERRO Redis ao buscar áudio: {e}")
+        return "Serviço de cache indisponível", 503
 
     if audio_bytes:
-        # Se encontrou, retorna os bytes diretamente com o tipo de conteúdo correto
         return Response(audio_bytes, mimetype='audio/mpeg')
-    else:
-        # Se não encontrou (já expirou ou nunca existiu), retorna 404
-        return "Áudio não encontrado ou expirado.", 404
-
-
-# Em src/main.py
-
-# ... (todo o seu código existente) ...
-
-
-# ▼▼▼ ADICIONE ESTA ROTA DE DIAGNÓSTICO TEMPORÁRIA AQUI ▼▼▼
-@app.route('/debug/routes')
-def list_routes():
-    """
-    Lista todas as rotas disponíveis na aplicação. 
-    Útil para depuração.
-    """
-    import urllib
-    output = []
-    for rule in app.url_map.iter_rules():
-        options = {}
-        for arg in rule.arguments:
-            options[arg] = f"[{arg}]"
-        
-        methods = ','.join(rule.methods)
-        url = urllib.parse.unquote(rule.rule)
-        line = f"<b>{rule.endpoint}</b>: {methods} <code>{url}</code>"
-        output.append(line)
-        
-    return "<br>".join(sorted(output))
-# ▲▲▲ FIM DA ROTA DE DIAGNÓSTICO ▲▲▲
+    return "Áudio não encontrado ou expirado.", 404
 
 # Execução condicional para evitar conflito com migrações
 #if os.getenv('FLASK_SKIP_SETUP') != '1':
@@ -389,7 +356,7 @@ with app.app_context():
     app.config['MAIL_USERNAME'] = os.getenv('MAIL_USERNAME')
     app.config['MAIL_PASSWORD'] = os.getenv('MAIL_PASSWORD')
     app.config['MAIL_DEFAULT_SENDER'] = ('Simplific Pro', os.getenv('MAIL_USERNAME')) # Nome que aparecerá para o cliente
-    app.config['MAIL_DEBUG'] = True # Ativa o log detalhado de depuração
+    app.config['MAIL_DEBUG'] = os.getenv('MAIL_DEBUG', 'false').lower() == 'true'
 
 mail.init_app(app)
 
@@ -416,7 +383,7 @@ def check_subscriptions_command():
         func.lower(User.status) == 'ativo',
         User.subscription_valid_until != None,
         User.subscription_valid_until <= cutoff_date,
-        User.email != 'felipegyyn@gmail.com'  # <--- LINHA DA IMUNIDADE
+        User.profile != 'admin'
     ).all()
     
     if not users_to_deactivate:
@@ -634,23 +601,21 @@ def diagnostico_assinaturas():
 # ▼▼▼ COLE NO FINAL DO ARQUIVO src/main.py ▼▼▼
 
 @app.cli.command("disparar-recuperacao-lista")
-def disparar_recuperacao_lista():
+@click.option("--emails", default="", help="Lista de e-mails separados por vírgula (ou env RECOVERY_TARGET_EMAILS).")
+def disparar_recuperacao_lista(emails):
     """
-    Dispara e-mail de recuperação APENAS para a lista VIP de e-mails fornecida.
-    Ignora status de assinatura e foca nos e-mails específicos.
+    Dispara e-mail de recuperação para uma lista explícita de e-mails via opção --emails
+    ou variável de ambiente RECOVERY_TARGET_EMAILS.
     """
     from src.models.user import User
     from src.extensions import mail
     from flask_mail import Message
 
-    # --- RECUPERAÇÃO LISTA DE ALVOS MUDAR E-MAIL SEMPRE QUE PRECISAR ---
-    target_emails = [
-        "cvn.camila@gmail.com",
-        "contato.rennedyeidi@gmail.com",
-        "jean.hd3@gmail.com",
-        "felipegyyyn@gmail.com"
-    ]
-    # ----------------------
+    raw_list = emails or os.getenv("RECOVERY_TARGET_EMAILS", "")
+    target_emails = [e.strip() for e in raw_list.split(",") if e.strip()]
+    if not target_emails:
+        print("Nenhum e-mail informado. Use --emails 'a@b.com,c@d.com' ou defina RECOVERY_TARGET_EMAILS.")
+        return
 
     print(f"--- Iniciando Disparo VIP para {len(target_emails)} usuários ---")
 

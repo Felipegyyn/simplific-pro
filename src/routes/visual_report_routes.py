@@ -2,6 +2,7 @@
 
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from src.routes.user import active_user_required
 from src.services.visual_report_service import generate_visual_report
 from datetime import datetime
 from src.services.visual_report_service import _collect_financial_data # <-- Adicione esta importação
@@ -12,6 +13,7 @@ visual_report_bp = Blueprint('visual_report', __name__)
 
 @visual_report_bp.route('/visual-reports', methods=['POST'])
 @jwt_required()
+@active_user_required
 def handle_generate_visual_report():
     """
     Gatilho da API para gerar um relatório visual finalizado e retornar sua URL.

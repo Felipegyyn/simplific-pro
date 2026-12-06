@@ -1,4 +1,4 @@
-from flask import Blueprint, request, current_app
+from flask import Blueprint, request, current_app, jsonify
 import os
 from datetime import datetime, date
 import dateparser
@@ -156,10 +156,32 @@ def processar_mensagem_em_background(app, from_number, usuario, mensagem_process
 def receive_message():
     """
     Função coração do webhook.
-    Agora ela é RÁPIDA. Ela apenas coleta os dados, inicia um thread
-    em segundo plano para fazer o trabalho pesado e retorna um 200 OK
-    imediato para a Twilio para evitar timeout.
+    Valida a assinatura criptográfica da Twilio (X-Twilio-Signature),
+    inicia o processamento em segundo plano e retorna 200 OK imediato.
     """
+    # 0. Validação obrigatória de assinatura Twilio (evita spoofing de remetente)
+    twilio_auth_token = os.getenv('TWILIO_AUTH_TOKEN')
+    if not twilio_auth_token:
+        if os.getenv('ALLOW_UNSIGNED_WEBHOOKS', '').lower() != 'true':
+            print("🚫 [TWILIO WEBHOOK] TWILIO_AUTH_TOKEN não configurado.")
+            return jsonify({'error': 'Webhook não configurado'}), 503
+    else:
+        from twilio.request_validator import RequestValidator
+        validator = RequestValidator(twilio_auth_token)
+        signature = request.headers.get('X-Twilio-Signature', '')
+        form_params = request.form.to_dict()
+        is_valid_sig = validator.validate(request.url, form_params, signature)
+        if not is_valid_sig:
+            base_url = os.getenv('BASE_URL', '').rstrip('/')
+            if base_url:
+                fallback_url = f"{base_url}{request.path}"
+                if request.query_string:
+                    fallback_url += f"?{request.query_string.decode('utf-8', errors='ignore')}"
+                is_valid_sig = validator.validate(fallback_url, form_params, signature)
+        if not is_valid_sig:
+            print("🚫 [TWILIO WEBHOOK] Assinatura X-Twilio-Signature inválida.")
+            return jsonify({'error': 'Assinatura inválida'}), 403
+
     # 1. Coleta de dados
     incoming_msg_text = request.values.get('Body', '').strip()
     media_url = request.values.get('MediaUrl0', None)

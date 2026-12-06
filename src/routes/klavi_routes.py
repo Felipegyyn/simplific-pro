@@ -7,8 +7,11 @@ Rotas de integração Klavi Open Finance:
 - Status de Conexões e Sincronização
 """
 
+import os
+import hmac
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from src.routes.user import active_user_required
 from src.services.klavi_service import KlaviService
 from src.models.user import User
 from src.models.extended_modules import BankAccount, CreditCard
@@ -17,11 +20,42 @@ from src.models.db import db
 klavi_bp = Blueprint('klavi', __name__)
 klavi_service = KlaviService()
 
+
+def _verify_klavi_webhook():
+    """
+    Valida a autenticidade de chamadas aos webhooks da Klavi usando KLAVI_WEBHOOK_SECRET.
+    Aceita o segredo via header (X-Klavi-Webhook-Secret, X-Webhook-Token, Authorization: Bearer)
+    ou query string (?token=...). Fail-closed quando não configurado.
+    """
+    expected = os.getenv('KLAVI_WEBHOOK_SECRET', '').strip()
+    if not expected:
+        if os.getenv('ALLOW_UNSIGNED_WEBHOOKS', '').lower() == 'true':
+            return True, None
+        print("🚫 [KLAVI WEBHOOK] KLAVI_WEBHOOK_SECRET não configurado.")
+        return False, (jsonify({"error": "Webhook não configurado"}), 503)
+
+    auth_header = request.headers.get('Authorization', '')
+    bearer_token = auth_header[7:].strip() if auth_header.lower().startswith('bearer ') else ''
+    provided = (
+        request.headers.get('X-Klavi-Webhook-Secret')
+        or request.headers.get('X-Webhook-Token')
+        or bearer_token
+        or request.args.get('token')
+        or ''
+    ).strip()
+
+    if not provided or not hmac.compare_digest(provided, expected):
+        print("🚫 [KLAVI WEBHOOK] Tentativa não autorizada (segredo ausente ou inválido).")
+        return False, (jsonify({"error": "Unauthorized"}), 401)
+
+    return True, None
+
 # =============================================================================
 # 1. CRIAR LINK SESSION (ADVANCED WHITELABEL)
 # =============================================================================
 @klavi_bp.route('/create-link', methods=['POST'])
 @jwt_required()
+@active_user_required
 def create_link():
     """
     Inicia a jornada de Open Finance via Advanced Whitelabel.
@@ -70,9 +104,13 @@ def handle_events_webhook():
     - Cartões de Crédito / Faturas
     - Empréstimos e Financiamentos
     """
+    ok, err_resp = _verify_klavi_webhook()
+    if not ok:
+        return err_resp
+
     try:
-        data = request.get_json()
-        print(f"[WEBHOOK] [WEBHOOK KLAVI EVENTOS] Recebido: {data}")
+        data = request.get_json(silent=True)
+        print(f"[WEBHOOK] [WEBHOOK KLAVI EVENTOS] Recebido ({len(data) if isinstance(data, list) else 1} evento(s)).")
 
         if not data:
             return jsonify({"status": "ignored", "reason": "empty body"}), 200
@@ -96,7 +134,7 @@ def handle_events_webhook():
                     if u_match:
                         user_id = u_match.id
 
-                print(f"[EVENTO] [KLAVI EVENTO] Produto {product_name} pronto para ingestão do usuário {user_id} (CPF: {personal_tax_id})")
+                print(f"[EVENTO] [KLAVI EVENTO] Produto {product_name} pronto para ingestão do usuário {user_id}")
                 if user_id and personal_tax_id and product_name:
                     klavi_service.fetch_and_process_product(user_id, personal_tax_id, product_name)
 
@@ -166,7 +204,7 @@ def handle_events_webhook():
                     if u_match:
                         user_id = u_match.id
 
-                print(f"[REVOGAÇÃO] [KLAVI EVENTO] Consentimento revogado pelo usuário (user_id={user_id}, CPF={personal_tax_id})")
+                print(f"[REVOGAÇÃO] [KLAVI EVENTO] Consentimento revogado pelo usuário (user_id={user_id})")
                 if user_id:
                     try:
                         klavi_service.clean_all_user_data(user_id)
@@ -191,8 +229,12 @@ def handle_products_webhook():
     - pf_credit_card: Cartões e faturas
     - pf_loans / pf_financing: Contratos de empréstimos e parcelas futuras
     """
+    ok, err_resp = _verify_klavi_webhook()
+    if not ok:
+        return err_resp
+
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
         print(f"[DADOS] [WEBHOOK KLAVI PRODUTOS] Recebido relatório de dados.")
 
         if not data:
@@ -260,6 +302,7 @@ def handle_products_webhook():
 # =============================================================================
 @klavi_bp.route('/sync-now', methods=['POST'])
 @jwt_required()
+@active_user_required
 def sync_now():
     """Sincroniza imediatamente todas as instituições ativas do usuário na Klavi."""
     user_id = get_jwt_identity()
@@ -273,6 +316,7 @@ def sync_now():
 
 @klavi_bp.route('/status', methods=['GET'])
 @jwt_required()
+@active_user_required
 def get_klavi_status():
     """
     Retorna um resumo de todas as contas e cartões vinculados via Open Finance pelo usuário.
@@ -310,6 +354,7 @@ def get_klavi_status():
 @klavi_bp.route('/clean-data', methods=['POST'])
 @klavi_bp.route('/disconnect-all', methods=['POST'])
 @jwt_required()
+@active_user_required
 def clean_open_finance_data():
     """
     Remove todos os dados (contas, cartões, faturas, extratos e compras)

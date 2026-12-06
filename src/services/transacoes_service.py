@@ -481,9 +481,12 @@ def processar_comprovante_bytes(user_id, file_bytes, filename=None, content_type
         if not permanent_url:
             try:
                 import uuid
+                allowed_exts = {"jpg", "jpeg", "png", "webp", "pdf"}
                 ext = "jpg"
                 if filename and '.' in filename:
-                    ext = filename.rsplit('.', 1)[-1].lower()
+                    candidate_ext = filename.rsplit('.', 1)[-1].lower()
+                    if candidate_ext in allowed_exts:
+                        ext = candidate_ext
                 elif content_type and 'pdf' in str(content_type).lower():
                     ext = "pdf"
                 local_name = f"comp_{user_id}_{uuid.uuid4().hex[:8]}.{ext}"

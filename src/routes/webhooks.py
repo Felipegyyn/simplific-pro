@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 import os
+import hmac
 import requests
 from datetime import datetime, timedelta
 from src.models.user import User
@@ -17,11 +18,11 @@ MONETIZZE_SECRET_KEY = os.getenv('MONETIZZE_SECRET_KEY')
 
 @webhooks_bp.route('/monetizze', methods=['POST'])
 def monetizze_webhook():
-    dados_completos = request.json
+    dados_completos = request.get_json(silent=True) or {}
     print("✅ Webhook da Monetizze recebido!")
 
-    chave_recebida = dados_completos.get('chave_unica')
-    if not MONETIZZE_SECRET_KEY or chave_recebida != MONETIZZE_SECRET_KEY:
+    chave_recebida = str(dados_completos.get('chave_unica') or '')
+    if not MONETIZZE_SECRET_KEY or not hmac.compare_digest(chave_recebida, MONETIZZE_SECRET_KEY):
         print("AVISO: Chave Monetizze inválida.")
         return jsonify({'status': 'error', 'message': 'Acesso não autorizado'}), 401
 
@@ -79,12 +80,15 @@ def asaas_webhook():
         event = data.get('event')
         payment = data.get('payment', {})
         
-        # 1. Segurança (Verifica Token do Header)
-        asaas_token = request.headers.get('asaas-access-token')
+        # 1. Segurança (Verifica Token do Header - fail-closed em produção)
+        asaas_token = str(request.headers.get('asaas-access-token') or '')
         env_token = os.getenv('ASAAS_WEBHOOK_TOKEN')
-        
-        # Se você configurou token no Render, valida. Se não, avisa no log (perigoso em prod).
-        if env_token and asaas_token != env_token:
+
+        if not env_token:
+            print("🚫 [ASAAS WEBHOOK] ASAAS_WEBHOOK_TOKEN não configurado no ambiente.")
+            return jsonify({"error": "Webhook não configurado"}), 503
+
+        if not hmac.compare_digest(asaas_token, env_token):
             print("🚫 [ASAAS WEBHOOK] Tentativa não autorizada (Token incorreto).")
             return jsonify({"error": "Unauthorized"}), 401
 
@@ -107,9 +111,11 @@ def asaas_webhook():
         if subscription_id:
             user = User.query.filter_by(subscription_id=subscription_id).first()
             
-        # B. Busca pelo ID da Transação (se for anual parcelado)
+        # B. Busca pelo ID da Transação ou Parcelamento (se for anual parcelado)
         if not user and payment.get('id'):
             user = User.query.filter_by(subscription_id=payment.get('id')).first()
+        if not user and installment_id:
+            user = User.query.filter_by(subscription_id=installment_id).first()
             
         # C. Busca por Email (Fallback - consulta API Asaas se precisar, mas vamos tentar evitar latência)
         # Vamos assumir que se não achou pelo ID, pode ser a primeira cobrança que o sistema ainda não salvou?

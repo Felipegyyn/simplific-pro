@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from src.routes.user import active_user_required
 from src.models.user import User
 
 # Importa o orquestrador visual do Vision e o fallback do WhatsApp
@@ -10,6 +11,7 @@ chat_bp = Blueprint('chat', __name__)
 
 @chat_bp.route('/chat', methods=['POST'])
 @jwt_required()
+@active_user_required
 def handle_chat_message():
     """
     Recebe a mensagem do chat Vision, processa pelo orquestrador e retorna
@@ -55,6 +57,7 @@ def handle_chat_message():
 
 @chat_bp.route('/chat/upload-comprovante', methods=['POST'])
 @jwt_required()
+@active_user_required
 def handle_upload_comprovante():
     """
     Recebe um comprovante financeiro (imagem ou PDF) enviado pelo botão '+' do chat Vision,
@@ -71,12 +74,21 @@ def handle_upload_comprovante():
     if not arquivo:
         return jsonify({"error": "Nenhum arquivo de comprovante enviado."}), 400
 
-    file_bytes = arquivo.read()
-    filename = arquivo.filename or "comprovante.jpg"
-    content_type = arquivo.content_type or "image/jpeg"
+    ALLOWED_EXTENSIONS = {'jpg', 'jpeg', 'png', 'webp', 'pdf'}
+    MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
+    filename = arquivo.filename or "comprovante.jpg"
+    ext = filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
+    if ext not in ALLOWED_EXTENSIONS:
+        return jsonify({"error": "Formato de arquivo não permitido. Envie JPG, PNG, WEBP ou PDF."}), 400
+
+    file_bytes = arquivo.read(MAX_UPLOAD_BYTES + 1)
     if len(file_bytes) == 0:
         return jsonify({"error": "O arquivo enviado está vazio."}), 400
+    if len(file_bytes) > MAX_UPLOAD_BYTES:
+        return jsonify({"error": "Arquivo muito grande. O tamanho máximo permitido é 10 MB."}), 413
+
+    content_type = arquivo.content_type or "image/jpeg"
 
     resultado = processar_comprovante_bytes(
         user_id=user_id,

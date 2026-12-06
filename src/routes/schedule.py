@@ -1,8 +1,11 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from src.routes.user import active_user_required
 from datetime import datetime, timedelta
 import calendar # <--- ADICIONE ESTA LINHA AQUI
+import hashlib
+import hmac
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from src.models.db import db
 from src.models.extended import ScheduleEvent
 from src.models.user import User
@@ -11,6 +14,23 @@ from src.services.google_calendar_service import get_google_auth_flow, add_event
 import os
 
 schedule_bp = Blueprint('schedule', __name__)
+
+
+def _generate_ics_token(user_id):
+    secret = current_app.config['SECRET_KEY'].encode('utf-8')
+    msg = f"ics-feed:{int(user_id)}".encode('utf-8')
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()[:32]
+
+
+def _sign_google_oauth_state(user_id):
+    serializer = URLSafeTimedSerializer(current_app.config['SECRET_KEY'])
+    return serializer.dumps({'uid': int(user_id)}, salt='google-oauth-state')
+
+
+def _verify_google_oauth_state(state_token, max_age=600):
+    serializer = URLSafeTimedSerializer(current_app.config['SECRET_KEY'])
+    data = serializer.loads(state_token, salt='google-oauth-state', max_age=max_age)
+    return int(data['uid'])
 
 @schedule_bp.route('/schedule', methods=['GET'])
 @jwt_required()
@@ -56,9 +76,11 @@ def create_schedule_event():
     except ValueError:
         return jsonify({'error': 'Data inválida'}), 400
 
-    # Ajusta e garante que a contagem é um número inteiro válido
+    # Ajusta e garante que a contagem é um número inteiro válido (limite máximo de 60 meses)
     if not is_recurring or not isinstance(recurrence_count, int) or recurrence_count < 1:
         recurrence_count = 1
+    elif recurrence_count > 60:
+        return jsonify({'error': 'A recorrência máxima permitida é de 60 meses.'}), 400
 
     user = User.query.get(user_id)
     created_events = []
@@ -190,32 +212,37 @@ def delete_schedule_event(event_id):
 
 @schedule_bp.route('/schedule/google/auth', methods=['GET'])
 @jwt_required()
+@active_user_required
 def google_auth():
-    """Inicia o fluxo de login com o Google."""
+    """Inicia o fluxo de login com o Google com state assinado (anti-CSRF)."""
     user_id = get_jwt_identity()
 
     # Cria o fluxo
     flow = get_google_auth_flow()
 
-    # Gera a URL de autorização
-    # state=user_id passa o ID do usuário para sabermos quem é na volta
-    authorization_url, state = flow.authorization_url(
+    signed_state = _sign_google_oauth_state(user_id)
+    authorization_url, _ = flow.authorization_url(
         access_type='offline',      # Pede acesso para quando user estiver offline
         prompt='consent',           # <--- OBRIGATÓRIO: Força o Google a gerar o Refresh Token
         include_granted_scopes='true',
-        state=str(user_id) 
+        state=signed_state
     )
 
     return jsonify({'auth_url': authorization_url})
 
 @schedule_bp.route('/schedule/google/callback', methods=['GET'])
 def google_callback():
-    """Recebe o usuário de volta do Google com o código."""
+    """Recebe o usuário de volta do Google com o código e valida o state assinado."""
     code = request.args.get('code')
-    state = request.args.get('state') # Este é o user_id que passamos antes
+    state = request.args.get('state')
 
     if not code or not state:
         return "Erro: Código ou estado ausente.", 400
+
+    try:
+        verified_user_id = _verify_google_oauth_state(state)
+    except (BadSignature, SignatureExpired, KeyError, ValueError):
+        return "Erro: Estado OAuth inválido ou expirado. Inicie a conexão novamente.", 400
 
     try:
         # Troca o código por tokens
@@ -224,7 +251,7 @@ def google_callback():
         credentials = flow.credentials
 
         # Salva no banco
-        user = User.query.get(int(state))
+        user = User.query.get(verified_user_id)
         if user:
             user.google_calendar_token = credentials.token
             user.google_calendar_refresh_token = credentials.refresh_token
@@ -238,18 +265,30 @@ def google_callback():
 
     except Exception as e:
         print(f"Erro no callback do Google: {e}")
-        return f"Erro na integração: {str(e)}", 500
+        return "Erro na integração com Google Calendar.", 500
 
-# Em src/routes/schedule.py
 
-# ... (outras rotas) ...
+@schedule_bp.route('/schedule/feed-url', methods=['GET'])
+@jwt_required()
+@active_user_required
+def get_calendar_feed_url():
+    """Retorna a URL assinada do feed ICS apenas para o usuário autenticado."""
+    user_id = int(get_jwt_identity())
+    token = _generate_ics_token(user_id)
+    base_url = os.getenv('BASE_URL', '').rstrip('/')
+    path = f"/api/schedule/feed/{user_id}/calendar.ics?token={token}"
+    full_url = f"{base_url}{path}" if base_url else path
+    return jsonify({'feed_url': full_url, 'token': token}), 200
+
 
 @schedule_bp.route('/schedule/feed/<int:user_id>/calendar.ics')
 def calendar_feed(user_id):
-    """Gera um arquivo ICS compatível com Apple/Outlook."""
-    from src.models.extended import ScheduleEvent
-    from datetime import datetime
-    
+    """Gera um arquivo ICS compatível com Apple/Outlook exigindo token HMAC assinado."""
+    provided_token = str(request.args.get('token') or '')
+    expected_token = _generate_ics_token(user_id)
+    if not provided_token or not hmac.compare_digest(provided_token, expected_token):
+        return jsonify({'error': 'Token de acesso ao calendário ausente ou inválido.'}), 401
+
     events = ScheduleEvent.query.filter_by(user_id=user_id).all()
     
     # Cabeçalho do arquivo ICS
@@ -264,9 +303,13 @@ def calendar_feed(user_id):
     ]
     
     for event in events:
-        # Formata data (DTSTART/DTEND) para YYYYMMDDTHHMMSS
-        # Ajuste simples assumindo que event.date e event.time existem
-        start_dt = datetime.combine(event.date, datetime.strptime(event.time, "%H:%M").time())
+        if not event.date:
+            continue
+        try:
+            parsed_time = datetime.strptime(event.time, "%H:%M").time() if event.time else datetime.min.time()
+        except ValueError:
+            parsed_time = datetime.min.time()
+        start_dt = datetime.combine(event.date, parsed_time)
         end_dt = start_dt + timedelta(hours=1)
         
         ics_content.append("BEGIN:VEVENT")

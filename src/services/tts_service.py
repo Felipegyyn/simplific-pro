@@ -86,8 +86,8 @@ def texto_para_audio(texto_para_falar: str) -> str:
 
         nome_arquivo = f"{uuid.uuid4()}.mp3"
         
-        redis_client.set(nome_arquivo, decoded_audio_bytes, ex=300)
-        print(f"Áudio MP3 salvo no Redis com a chave: {nome_arquivo}")
+        redis_client.set(f"tts:{nome_arquivo}", decoded_audio_bytes, ex=300)
+        print(f"Áudio MP3 salvo no Redis com a chave: tts:{nome_arquivo}")
 
         return nome_arquivo
 

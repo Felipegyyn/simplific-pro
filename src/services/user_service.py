@@ -8,7 +8,6 @@ from src.models.user import PasswordResetToken
 import string
 import secrets
 import re
-import random
 
 
 def _generate_temporary_password(length=10):
@@ -36,9 +35,9 @@ def normalize_phone_number(number):
 
 # Dentro de src/services/user_service.py
 
-def generate_temp_password(length=8):
+def generate_temp_password(length=10):
     characters = string.ascii_letters + string.digits
-    return ''.join(random.choice(characters) for i in range(length))
+    return ''.join(secrets.choice(characters) for _ in range(length))
 
 def create_user_from_purchase(name, email, whatsapp):
     """

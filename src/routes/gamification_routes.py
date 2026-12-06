@@ -1,6 +1,7 @@
 
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from src.routes.user import active_user_required
 from src.models.gamification import Achievement, UserAchievement
 from src.models.user import User
 
@@ -8,6 +9,7 @@ gamification_bp = Blueprint('gamification', __name__)
 
 @gamification_bp.route('/achievements', methods=['GET'])
 @jwt_required()
+@active_user_required
 def get_user_achievements():
     """
     Retorna uma lista de TODAS as conquistas do sistema,

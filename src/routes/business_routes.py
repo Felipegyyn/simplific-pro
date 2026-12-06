@@ -329,8 +329,14 @@ def delete_budget(id):
 @jwt_required()
 @active_user_required
 def delete_budget_line(line_id):
-    # Deleta apenas uma categoria do orçamento
-    line = BusinessBudgetLine.query.get(line_id)
+    user_id = get_jwt_identity()
+    # Deleta apenas uma categoria do orçamento pertencente ao usuário autenticado
+    line = (
+        BusinessBudgetLine.query
+        .join(BusinessBudget, BusinessBudgetLine.budget_id == BusinessBudget.id)
+        .filter(BusinessBudgetLine.id == line_id, BusinessBudget.user_id == user_id)
+        .first()
+    )
     if line:
         db.session.delete(line)
         db.session.commit()
@@ -361,12 +367,16 @@ def update_planning_header(id):
 @jwt_required()
 @active_user_required
 def update_planning_item(item_id):
-    item = BusinessBudgetItem.query.get(item_id)
+    user_id = get_jwt_identity()
+    item = (
+        BusinessBudgetItem.query
+        .join(BusinessBudgetLine, BusinessBudgetItem.line_id == BusinessBudgetLine.id)
+        .join(BusinessBudget, BusinessBudgetLine.budget_id == BusinessBudget.id)
+        .filter(BusinessBudgetItem.id == item_id, BusinessBudget.user_id == user_id)
+        .first()
+    )
     if not item: return jsonify({'error': 'Não encontrado'}), 404
-    
-    # Validação de segurança simplificada
-    # (Em produção, verificar ownership via joins)
-    
+
     item.value = float(request.json['value'])
     db.session.commit()
     return jsonify(item.to_dict()), 200
@@ -704,20 +714,22 @@ def create_sale():
     db.session.add(new_sale)
     db.session.flush() # Gera o ID da venda para usar nas parcelas
 
-    # B. Baixa de Estoque (Opcional)
+    # B. Baixa de Estoque (Opcional - validando ownership do produto)
     if data.get('product_id') and new_sale.product_id:
-        prod = InventoryProduct.query.get(new_sale.product_id)
-        if prod:
-            # Registra movimento de saída
-            move = InventoryMovement(
-                user_id=user_id,
-                product_id=prod.id,
-                type='saida',
-                quantity=new_sale.quantity,
-                reason='venda'
-            )
-            prod.current_stock -= new_sale.quantity
-            db.session.add(move)
+        prod = InventoryProduct.query.filter_by(id=new_sale.product_id, user_id=user_id).first()
+        if not prod:
+            db.session.rollback()
+            return jsonify({'error': 'Produto não encontrado para este usuário.'}), 404
+        # Registra movimento de saída
+        move = InventoryMovement(
+            user_id=user_id,
+            product_id=prod.id,
+            type='saida',
+            quantity=new_sale.quantity,
+            reason='venda'
+        )
+        prod.current_stock -= new_sale.quantity
+        db.session.add(move)
 
     # C. Gerar Parcelas (Recebíveis)
     installments = int(data.get('installment_count', 1))
@@ -791,9 +803,9 @@ def delete_sale(id):
     if any(r.status == 'recebido' for r in sale.receivables):
         return jsonify({'error': 'Não é possível excluir vendas com parcelas já recebidas. Estorne os recebimentos primeiro.'}), 400
 
-    # Estorno de Estoque (Se houve baixa)
+    # Estorno de Estoque (Se houve baixa - validando ownership)
     if sale.product_id:
-        prod = InventoryProduct.query.get(sale.product_id)
+        prod = InventoryProduct.query.filter_by(id=sale.product_id, user_id=user_id).first()
         if prod:
             # Registra movimento de entrada (devolução)
             move = InventoryMovement(

@@ -17,20 +17,21 @@ def buscar_categorias(user_id) -> list:
     # Retorna a lista de dicionários, que é mais útil para o resto do código
     return resultado if isinstance(resultado, list) else []
 
-def buscar_cartoes():
+def buscar_cartoes(user_id=None):
     """
-    Busca cartões cadastrados no banco
+    Busca cartões ativos cadastrados para o usuário informado.
     """
+    if not user_id:
+        return []
     query = """
         SELECT name, last_digits as ultimos_quatro
         FROM credit_cards
-        WHERE is_active = true
+        WHERE is_active = true AND user_id = :user_id
     """
-    resultado = execute_query(query)
+    resultado = execute_query(query, {'user_id': user_id})
     
-    # O código original estava correto, mantendo
     cartoes = []
-    for row in resultado:
+    for row in (resultado or []):
         cartao = {
             'nome': row['name'],
             'ultimos_quatro': row['ultimos_quatro']

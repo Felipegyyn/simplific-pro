@@ -7,8 +7,6 @@ from datetime import datetime, timedelta
 from src.models.user import User, db
 from src.extensions import bcrypt # <-- LINHA ADICIONADA
 
-print("--- DEBUG: O arquivo src/routes/user.py foi carregado com sucesso. ---")
-
 user_bp = Blueprint('user', __name__)
 
 # ▼▼▼ DECORADOR DE VERIFICAÇÃO DE USUÁRIO ATIVO ▼▼▼
@@ -47,19 +45,9 @@ def login():
     if not user or not user.check_password(password):
         return jsonify({'error': 'Email ou senha inválidos'}), 401
 
-    # ▼▼▼ ADICIONE ESTE BLOCO DE CÓDIGO AQUI ▼▼▼
-    # Verificação de status do usuário
-    if user.status != 'ativo':
-         jsonify({'error': 'Esta conta de usuário está inativa ou bloqueada.'}), 403
-    
-    if not user or not user.check_password(password):
-        return jsonify({'error': 'Email ou senha inválidos'}), 401
-
-    # ▼▼▼ AJUSTE CRÍTICO E DEFINITIVO AQUI ▼▼▼
     # Verificamos o status ANTES de criar os tokens e dar o OK.
     if user.status != 'ativo':
-        # Se o usuário não estiver ativo, barramos o login aqui.
-        return jsonify({'error': 'Sua conta está inativa. Entre em contato com o suporte.'}), 403 # Retorna 403 Proibido
+        return jsonify({'error': 'Sua conta está inativa. Entre em contato com o suporte.'}), 403
 
     # ▼▼▼ TRAVA DE VERIFICAÇÃO DE E-MAIL ▼▼▼
     if not user.is_verified:
@@ -92,9 +80,6 @@ def login():
     access_token = create_access_token(identity=str(user.id), expires_delta=timedelta(hours=24))
     refresh_token = create_refresh_token(identity=str(user.id))
 
-    print(f"access_token: {access_token}")
-    print(f"refresh_token: {refresh_token}")
-
     return jsonify({
         'access_token': access_token,
         'refresh_token': refresh_token,
@@ -111,7 +96,11 @@ def refresh_token():
     verify_jwt_in_request(refresh=True)
 
     user_id = get_jwt_identity()
-    access_token = create_access_token(identity=user_id, expires_delta=timedelta(hours=24))
+    user = User.query.get(user_id)
+    if not user or user.status != 'ativo':
+        return jsonify({'error': 'Acesso não autorizado. Sua conta está inativa.'}), 403
+
+    access_token = create_access_token(identity=str(user.id), expires_delta=timedelta(hours=24))
     
     return jsonify({'access_token': access_token})
 
@@ -143,11 +132,15 @@ def change_password():
     if not user:
         return jsonify({'error': 'Usuário não encontrado'}), 404
     
-    # CORREÇÃO 2: Lógica ajustada para o primeiro login.
-    # Removemos a verificação da "senha atual", que não faz sentido aqui.
-    data = request.json
+    data = request.get_json(silent=True) or {}
     new_password = data.get('new_password')
-    
+    current_password = data.get('current_password')
+
+    # Exige senha atual quando não for a troca obrigatória de primeiro login
+    if not user.first_login:
+        if not current_password or not user.check_password(current_password):
+            return jsonify({'error': 'A senha atual é obrigatória e deve estar correta.'}), 401
+
     if not new_password or len(new_password) < 6:
         return jsonify({'error': 'A nova senha é obrigatória e deve ter pelo menos 6 caracteres'}), 400
     

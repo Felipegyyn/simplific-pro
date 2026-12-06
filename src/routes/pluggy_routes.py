@@ -1,5 +1,6 @@
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from src.routes.user import active_user_required
 from src.services.pluggy_service import PluggyService
 from src.models.db import db
 from src.models.extended_modules import CreditCard, CreditCardTransaction, Fatura
@@ -69,6 +70,7 @@ def get_or_create_fatura(user_id, card, transaction_date):
 
 @pluggy_bp.route('/create-token', methods=['POST'])
 @jwt_required()
+@active_user_required
 def create_token():
     try:
         data = request.get_json() or {}
@@ -81,6 +83,7 @@ def create_token():
 
 @pluggy_bp.route('/sync', methods=['POST'])
 @jwt_required()
+@active_user_required
 def sync_data():
     user_id = get_jwt_identity()
     data = request.get_json()
@@ -104,10 +107,10 @@ def sync_data():
         contas_processadas = 0
         transacoes_processadas = 0
 
-        # Carrega categorias
-        all_categories = [{'id': c.id, 'name': c.name} for c in Category.query.all()]
-        default_category = Category.query.filter_by(name='Outros').first()
-        default_id = default_category.id if default_category else 1
+        # Carrega categorias apenas do usuário autenticado (isolamento multi-tenant)
+        all_categories = [{'id': c.id, 'name': c.name} for c in Category.query.filter_by(user_id=user_id).all()]
+        default_category = Category.query.filter_by(user_id=user_id, name='Outros').first()
+        default_id = default_category.id if default_category else (all_categories[0]['id'] if all_categories else None)
 
         # LISTA NEGRA: Palavras que indicam pagamento de fatura (Crédito)
         termos_pagamento = [
@@ -132,8 +135,8 @@ def sync_data():
             else:
                 final_name = raw_name
 
-            # 1. Cartão
-            cartao = CreditCard.query.filter_by(pluggy_credit_card_id=acc['id']).first()
+            # 1. Cartão (filtrado por user_id para evitar colisão entre contas)
+            cartao = CreditCard.query.filter_by(user_id=user_id, pluggy_credit_card_id=acc['id']).first()
 
             if not cartao:
                 print(f"🆕 Criando novo cartão: {final_name}")

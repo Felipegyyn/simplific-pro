@@ -196,11 +196,23 @@ const Schedule = ({ user, onLogout }) => {
   };
 
   // 3. Função Sincronizar Apple/Outlook
-  const handleAppleSync = () => {
+  const handleAppleSync = async () => {
     if (!user?.id) return alert("Erro: ID de usuário não encontrado.");
-    const icsUrl = `${import.meta.env.VITE_API_URL}/api/schedule/feed/${user.id}/calendar.ics`;
-    window.open(icsUrl, '_blank');
-    alert("Arquivo de calendário gerado! Abra-o no seu iPhone ou Outlook para se inscrever.");
+    try {
+      const response = await apiService.get('/api/schedule/feed-url');
+      const token = response?.token;
+      const icsUrl = token
+        ? `${import.meta.env.VITE_API_URL}/api/schedule/feed/${user.id}/calendar.ics?token=${encodeURIComponent(token)}`
+        : response?.feed_url;
+      if (!icsUrl) {
+        return alert("Não foi possível gerar o link seguro do calendário.");
+      }
+      window.open(icsUrl, '_blank');
+      alert("Arquivo de calendário gerado! Abra-o no seu iPhone ou Outlook para se inscrever.");
+    } catch (error) {
+      console.error("Erro ao gerar feed ICS:", error);
+      alert("Erro ao gerar o link do calendário. Tente novamente.");
+    }
   };
   // ▲▲▲ FIM LÓGICA DE SINCRONIZAÇÃO ▲▲▲
 
