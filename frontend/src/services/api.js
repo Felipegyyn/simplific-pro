@@ -165,7 +165,9 @@ class ApiService {
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.message || data.error || 'Erro na requisição');
+        const apiError = new Error(data.error || data.message || 'Erro na requisição');
+        apiError.response = { status: response.status, data };
+        throw apiError;
       }
       return data;
 
@@ -209,12 +211,15 @@ class ApiService {
     const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email: (email || '').trim().toLowerCase(), password }),
     });
 
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({ message: 'Credenciais inválidas' }));
-      throw new Error(errorData.message);
+      const errorData = await response.json().catch(() => ({ error: 'Credenciais inválidas' }));
+      const message = errorData.error || errorData.message || 'Credenciais inválidas';
+      const loginError = new Error(message);
+      loginError.response = { status: response.status, data: errorData };
+      throw loginError;
     }
 
     const data = await response.json();

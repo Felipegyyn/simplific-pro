@@ -140,11 +140,12 @@ const Login = ({ onLogin }) => {
       }
     } catch (err) {
       console.error('Erro ao fazer login:', err);
+      const backendMessage = err.response?.data?.error || err.response?.data?.message || err.message;
       if (err.response && err.response.status === 403) {
-        setError(err.response.data.error || 'Acesso suspenso ou não autorizado.');
+        setError(backendMessage || 'Acesso suspenso ou não autorizado.');
       } else {
         setError(
-          err.response?.data?.error ||
+          backendMessage ||
           'Acesso negado. Verifique suas credenciais ou contate o suporte: contato@simplificpro.com'
         );
       }

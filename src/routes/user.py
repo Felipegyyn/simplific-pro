@@ -4,8 +4,10 @@ from flask_jwt_extended import (
     JWTManager, create_access_token, create_refresh_token, jwt_required, get_jwt_identity
 )
 from datetime import datetime, timedelta
+from sqlalchemy import func
 from src.models.user import User, db
 from src.extensions import bcrypt # <-- LINHA ADICIONADA
+from src.services.user_service import normalize_phone_number
 
 user_bp = Blueprint('user', __name__)
 
@@ -33,14 +35,14 @@ def login():
     if request.method == 'OPTIONS':
         return '', 200  # responde OK para o preflight
     
-    data = request.json
-    email = data.get('email')
+    data = request.get_json(silent=True) or {}
+    email = (data.get('email') or '').strip().lower()
     password = data.get('password')
     
     if not email or not password:
         return jsonify({'error': 'Email e senha são obrigatórios'}), 400
     
-    user = User.query.filter_by(email=email).first()
+    user = User.query.filter(func.lower(User.email) == email).first()
     
     if not user or not user.check_password(password):
         return jsonify({'error': 'Email ou senha inválidos'}), 401
@@ -175,34 +177,42 @@ def manage_users():
         return jsonify([user.to_dict() for user in users])
 
     if request.method == 'POST':
-        data = request.json
+        data = request.get_json(silent=True) or {}
 
         # Novos campos recebidos do frontend
-        name = data.get('name')
-        email = data.get('email')
-        whatsapp = data.get('whatsapp')
+        name = (data.get('name') or '').strip()
+        email = (data.get('email') or '').strip().lower()
+        raw_whatsapp = (data.get('whatsapp') or '').strip()
+        whatsapp = normalize_phone_number(raw_whatsapp) if raw_whatsapp else None
         profile = data.get('profile')
         password = data.get('password')
 
         if not all([name, email, profile, password]):
             return jsonify({'error': 'Todos os campos são obrigatórios'}), 400
 
-        if User.query.filter_by(email=email).first():
+        if len(str(password)) < 6:
+            return jsonify({'error': 'A senha deve ter pelo menos 6 caracteres'}), 400
+
+        if User.query.filter(func.lower(User.email) == email).first():
             return jsonify({'error': 'Email já está em uso'}), 400
 
-        if whatsapp and User.query.filter_by(whatsapp=whatsapp).first():
+        if whatsapp and User.query.filter(
+            (User.whatsapp == whatsapp) | (User.secondary_whatsapp == whatsapp)
+        ).first():
             return jsonify({'error': 'WhatsApp já está em uso'}), 400
 
         new_user = User(
             name=name,
             email=email,
             whatsapp=whatsapp,
-            profile=profile
+            profile=profile,
+            status='ativo',
+            is_verified=True,
+            first_login=True
         )
 
         # Hasheia a senha usando o método do modelo
         new_user.set_password(password)
-        new_user.first_login = True
 
         db.session.add(new_user)
         db.session.commit()
@@ -224,18 +234,26 @@ def update_user(user_id):
     data = request.json
 
     if 'name' in data:
-        user.name = data['name']
+        user.name = (data['name'] or '').strip()
     if 'email' in data:
-        # Check if email is used by another user
-        existing_user = User.query.filter_by(email=data['email']).first()
+        normalized_email = (data['email'] or '').strip().lower()
+        existing_user = User.query.filter(func.lower(User.email) == normalized_email).first()
         if existing_user and existing_user.id != user.id:
             return jsonify({'error': 'Email já está em uso por outro usuário'}), 400
-        user.email = data['email']
+        user.email = normalized_email
     if 'whatsapp' in data:
-        existing_user = User.query.filter_by(whatsapp=data['whatsapp']).first()
-        if existing_user and existing_user.id != user.id:
-            return jsonify({'error': 'WhatsApp já está em uso por outro usuário'}), 400
-        user.whatsapp = data['whatsapp']
+        raw_whats = (data['whatsapp'] or '').strip()
+        normalized_whats = normalize_phone_number(raw_whats) if raw_whats else None
+        if normalized_whats:
+            existing_user = User.query.filter(
+                User.id != user.id,
+                (User.whatsapp == normalized_whats) | (User.secondary_whatsapp == normalized_whats)
+            ).first()
+            if existing_user:
+                return jsonify({'error': 'WhatsApp já está em uso por outro usuário'}), 400
+        user.whatsapp = normalized_whats
+    if 'is_verified' in data:
+        user.is_verified = bool(data['is_verified'])
     if 'subscription_plan' in data:
         user.subscription_plan = data['subscription_plan']
     if 'subscription_valid_until' in data:
@@ -276,6 +294,8 @@ def update_user_status(user_id):
         return jsonify({'error': "Status inválido. Use 'ativo', 'inativo' ou 'bloqueado'."}), 400
 
     user.status = new_status
+    if new_status == 'ativo' and not user.is_verified:
+        user.is_verified = True
     db.session.commit()
 
     return jsonify(user.to_dict())

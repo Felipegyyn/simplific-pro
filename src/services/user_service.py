@@ -61,10 +61,11 @@ def create_user_from_purchase(name, email, whatsapp):
         # Cria a nova instância do usuário
         new_user = User(
             name=name,
-            email=email,
+            email=email.strip().lower(),
             whatsapp=whatsapp,
             profile='usuario', # Perfil padrão para novos clientes
             status='ativo',
+            is_verified=True,
             first_login=True # Marca que é o primeiro login
         )
 
