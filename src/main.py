@@ -113,6 +113,28 @@ app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
 # ▲▲▲ FIM DO BLOCO ▲▲▲
 
 
+# --- CONFIGURAÇÃO DE E-MAIL (ZOHO MAIL SMTP) ---
+_mail_port = int(os.getenv('MAIL_PORT') or 465)
+if _mail_port == 587:
+    _mail_use_tls, _mail_use_ssl = True, False
+elif _mail_port == 465:
+    _mail_use_tls, _mail_use_ssl = False, True
+else:
+    _mail_use_tls = (os.getenv('MAIL_USE_TLS') or 'false').lower() == 'true'
+    _mail_use_ssl = (os.getenv('MAIL_USE_SSL') or 'false').lower() == 'true'
+_mail_username = (os.getenv('MAIL_USERNAME') or 'cadastro@simplificpro.com').strip()
+_mail_sender = (os.getenv('MAIL_DEFAULT_SENDER') or _mail_username).strip()
+
+app.config['MAIL_SERVER'] = (os.getenv('MAIL_SERVER') or 'smtp.zoho.com').strip()
+app.config['MAIL_PORT'] = _mail_port
+app.config['MAIL_USE_TLS'] = _mail_use_tls
+app.config['MAIL_USE_SSL'] = _mail_use_ssl
+app.config['MAIL_USERNAME'] = _mail_username
+app.config['MAIL_PASSWORD'] = os.getenv('MAIL_PASSWORD')
+app.config['MAIL_DEFAULT_SENDER'] = ('Simplific Pro', _mail_sender)
+app.config['MAIL_DEBUG'] = os.getenv('MAIL_DEBUG', 'false').lower() == 'true'
+app.config['MAIL_TIMEOUT'] = int(os.getenv('MAIL_TIMEOUT') or 15)
+
 db.init_app(app)
 mail.init_app(app)
 bcrypt.init_app(app)
@@ -347,18 +369,6 @@ with app.app_context():
 
     #create_admin_user()
     #create_default_categories()
-
-# Configuração do Flask-Mail
-    app.config['MAIL_SERVER'] = os.getenv('MAIL_SERVER')
-    app.config['MAIL_PORT'] = int(os.getenv('MAIL_PORT', 587))
-    app.config['MAIL_USE_TLS'] = False
-    app.config['MAIL_USE_SSL'] = True
-    app.config['MAIL_USERNAME'] = os.getenv('MAIL_USERNAME')
-    app.config['MAIL_PASSWORD'] = os.getenv('MAIL_PASSWORD')
-    app.config['MAIL_DEFAULT_SENDER'] = ('Simplific Pro', os.getenv('MAIL_USERNAME')) # Nome que aparecerá para o cliente
-    app.config['MAIL_DEBUG'] = os.getenv('MAIL_DEBUG', 'false').lower() == 'true'
-
-mail.init_app(app)
 
 # COLE ESTE BLOCO NO FINAL DO SEU ARQUIVO main.py
 

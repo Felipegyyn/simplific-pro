@@ -1,4 +1,5 @@
 // Este é o conteúdo completo e corrigido para o seu arquivoo api.jsx
+import { SUPPORT_EMAIL } from '../lib/constants';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
@@ -128,7 +129,7 @@ class ApiService {
       // ▼▼▼ BLOCO CORRIGIDO (Alerta ANTES do Logout) ▼▼▼
       if (response.status === 403) {
          // 1. Trava a tela com o aviso
-         alert("Seu usuário está inativo, contate o suporte através do e-mail: contato@simplificpro.com");
+         alert(`Seu usuário está inativo, contate o suporte através do e-mail: ${SUPPORT_EMAIL}`);
          
          // 2. Só executa o logout/redirecionamento quando o usuário clicar em "OK"
          this.logout();

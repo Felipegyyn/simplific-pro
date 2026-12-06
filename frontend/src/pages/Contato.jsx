@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, Send } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { SUPPORT_EMAIL } from '@/lib/constants';
 import './HomePage.css';
 
 const TOPICS = [
@@ -30,7 +31,7 @@ const Contato = () => {
     const body = encodeURIComponent(
       `Nome: ${senderName}\nE-mail: ${senderEmail}\nAssunto: ${currentTopic.label}\n\nMensagem:\n${bodyText}`
     );
-    window.location.href = `mailto:contato@simplificpro.com?subject=${subject}&body=${body}`;
+    window.location.href = `mailto:${SUPPORT_EMAIL}?subject=${subject}&body=${body}`;
   };
 
   return (
@@ -59,10 +60,10 @@ const Contato = () => {
                   <div style={{ paddingBottom: '12px', borderBottom: '1px solid #1e2621' }}>
                     <div style={{ color: '#a8b4ac' }}>Atendimento Oficial via E-mail</div>
                     <a
-                      href="mailto:contato@simplificpro.com"
+                      href={`mailto:${SUPPORT_EMAIL}`}
                       style={{ fontSize: '20px', fontWeight: 600, color: '#10b981', textDecoration: 'none', display: 'inline-block', marginTop: '4px' }}
                     >
-                      contato@simplificpro.com
+                      {SUPPORT_EMAIL}
                     </a>
                   </div>
 
@@ -214,7 +215,7 @@ const Contato = () => {
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                     <button type="submit" className="sp-btn-primary">
-                      <span>Enviar para contato@simplificpro.com</span>
+                      <span>Enviar para {SUPPORT_EMAIL}</span>
                       <Send size={15} />
                     </button>
 

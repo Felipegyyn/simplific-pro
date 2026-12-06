@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import logo from '../../assets/LOGO.png';
 import SimplificMascot from '../SimplificMascot';
+import { SUPPORT_EMAIL } from '../../lib/constants';
 
 const Footer = () => {
   return (
@@ -64,10 +65,10 @@ const Footer = () => {
               Dúvidas sobre pagamentos, planos ou acesso? Fale diretamente com nosso time:
             </p>
             <a
-              href="mailto:contato@simplificpro.com"
+              href={`mailto:${SUPPORT_EMAIL}`}
               className="text-xs text-emerald-400 hover:underline block mb-2 font-mono"
             >
-              contato@simplificpro.com
+              {SUPPORT_EMAIL}
             </a>
             <a
               href="https://wa.me/5547992921005"

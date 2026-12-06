@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { SUPPORT_EMAIL } from '@/lib/constants';
 import './HomePage.css';
 
 const VERIFIED_PARTNERS = [
@@ -78,7 +79,7 @@ const SECURITY_FAQ = [
   },
   {
     q: 'Como reportar uma vulnerabilidade (White Hat)?',
-    a: 'Valorizamos pesquisadores de segurança. Caso identifique qualquer anomalia ou oportunidade de reforço em nossa infraestrutura, envie um relatório direto para nossa equipe de engenharia em contato@simplificpro.com.'
+    a: `Valorizamos pesquisadores de segurança. Caso identifique qualquer anomalia ou oportunidade de reforço em nossa infraestrutura, envie um relatório direto para nossa equipe de engenharia em ${SUPPORT_EMAIL}.`
   }
 ];
 
@@ -320,10 +321,10 @@ const SecurityPage = () => {
                   </p>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', paddingTop: '12px', borderTop: '1px solid #1e2621' }}>
                     <a
-                      href="mailto:contato@simplificpro.com"
+                      href={`mailto:${SUPPORT_EMAIL}`}
                       style={{ color: '#10b981', fontWeight: 600, textDecoration: 'none' }}
                     >
-                      contato@simplificpro.com
+                      {SUPPORT_EMAIL}
                     </a>
                     <Link to="/termos" style={{ color: '#f3f6f4', textDecoration: 'none', fontWeight: 500 }}>
                       Consultar Termos de Uso →

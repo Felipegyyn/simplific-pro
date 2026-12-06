@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import logo from '../assets/LOGO.png';
 import SimplificMascot from '../components/SimplificMascot';
 import apiService from '../services/api';
+import { SUPPORT_EMAIL } from '../lib/constants';
 import './Login.css';
 
 const Login = ({ onLogin }) => {
@@ -146,7 +147,7 @@ const Login = ({ onLogin }) => {
       } else {
         setError(
           backendMessage ||
-          'Acesso negado. Verifique suas credenciais ou contate o suporte: contato@simplificpro.com'
+          `Acesso negado. Verifique suas credenciais ou contate o suporte: ${SUPPORT_EMAIL}`
         );
       }
     } finally {

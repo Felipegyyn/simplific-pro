@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { SUPPORT_EMAIL } from '@/lib/constants';
 import './HomePage.css';
 
 const Privacidade = () => {
@@ -176,8 +177,8 @@ const Privacidade = () => {
                     </h2>
                     <p style={{ margin: 0, color: '#d8e1dc', lineHeight: 1.6 }}>
                       Para exercer seus direitos ou tirar dúvidas sobre esta política, entre em contato com nosso Encarregado de Proteção de Dados (DPO) através do e-mail:{' '}
-                      <a href="mailto:contato@simplificpro.com" style={{ color: '#10b981', fontWeight: 600 }}>
-                        contato@simplificpro.com
+                      <a href={`mailto:${SUPPORT_EMAIL}`} style={{ color: '#10b981', fontWeight: 600 }}>
+                        {SUPPORT_EMAIL}
                       </a>
                     </p>
                   </div>
